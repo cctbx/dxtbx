@@ -1,0 +1,2 @@
+When importing a directory rather than image files, ensure non-zero-padded
+filenames are sorted correctly.
