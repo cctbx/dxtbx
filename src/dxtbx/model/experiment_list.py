@@ -1263,7 +1263,7 @@ def _openingpathiterator(pathnames: Iterable[str]):
             if e.errno == errno.EISDIR:
                 if do_recurse:
                     # We've tried to open a directory. Get all the entries...
-                    subdir_paths = sorted(
+                    subdir_paths = natsort.natsorted(
                         os.path.join(pathname, x) for x in os.listdir(pathname)
                     )
                     # ... and add them to our queue. Make sure not to mark for recursion
