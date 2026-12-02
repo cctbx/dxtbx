@@ -1,0 +1,1 @@
+With ``dx``, ``dy`` offset maps, pixel positions calculated from millimetre positions now convert back to the same millimetre positions where the maps vary.

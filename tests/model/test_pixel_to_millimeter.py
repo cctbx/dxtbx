@@ -148,6 +148,38 @@ def test_offset_px_mm_strategy():
     assert pnew != p
 
 
+@pytest.mark.parametrize("parallax", [False, True])
+def test_offset_px_mm_strategy_to_pixel_inverts_to_millimeter(parallax):
+    # Offsets of several pixels that change by up to 0.03 pixel from one pixel
+    # to the next, so a position is only recovered to within 0.03 pixel
+    size = 100
+    pixel = 0.1
+    dx = flex.double(flex.grid(size, size))
+    dy = flex.double(flex.grid(size, size))
+    for j in range(size):
+        for i in range(size):
+            dx[j, i] = 5 + 0.02 * i
+            dy[j, i] = -3 + 0.03 * j
+
+    detector = DetectorFactory.simple(
+        "PAD", 100, (5, 5), "+x", "-y", (pixel, pixel), (size, size), (0, 1000)
+    )
+    panel = detector[0]
+    if parallax:
+        panel.set_mu(1.0)
+        panel.set_thickness(0.5)
+        panel.set_px_mm_strategy(OffsetParallaxCorrectedPxMmStrategy(1.0, 0.5, dx, dy))
+    else:
+        panel.set_px_mm_strategy(OffsetPxMmStrategy(dx, dy))
+
+    rng = random.Random(42)
+    for _ in range(200):
+        mm = (rng.uniform(1, 8), rng.uniform(1, 8))
+        assert panel.pixel_to_millimeter(
+            panel.millimeter_to_pixel(mm)
+        ) == pytest.approx(mm, abs=0.03 * pixel)
+
+
 def test_px_mm_strategy_equality():
     simple = SimplePxMmStrategy()
     assert simple == SimplePxMmStrategy()

@@ -15,6 +15,8 @@
 #include <dxtbx/model/parallax_correction.h>
 #include <dxtbx/model/panel_data.h>
 #include <dxtbx/error.h>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -229,6 +231,42 @@ namespace dxtbx { namespace model {
     double t0_;
   };
 
+  namespace detail {
+
+    /**
+     * Find the pixel position p that a dx, dy offset map corrects to a given
+     * ideal pixel position, that is p - offset(p) = ideal, where offset(p) is
+     * the map value for the pixel containing p. The map is constant within a
+     * pixel, so the search ends when a step stays in the same pixel, and then
+     * the result is exact. Where the map changes across a pixel edge so that
+     * no position is exact, the search stops after a fixed number of steps,
+     * within the change of the map across that edge.
+     */
+    inline vec2<double> offset_map_inverse(
+      const scitbx::af::versa<double, scitbx::af::c_grid<2> > &dx,
+      const scitbx::af::versa<double, scitbx::af::c_grid<2> > &dy,
+      vec2<double> ideal) {
+      const int max_steps = 10;
+      const int n_slow = dx.accessor()[0];
+      const int n_fast = dx.accessor()[1];
+      vec2<double> px = ideal;
+      int i_last = -1;
+      int j_last = -1;
+      for (int step = 0; step < max_steps; ++step) {
+        int i = std::min(std::max((int)std::floor(px[0]), 0), n_fast - 1);
+        int j = std::min(std::max((int)std::floor(px[1]), 0), n_slow - 1);
+        if (i == i_last && j == j_last) {
+          break;
+        }
+        px = vec2<double>(ideal[0] + dx(j, i), ideal[1] + dy(j, i));
+        i_last = i;
+        j_last = j;
+      }
+      return px;
+    }
+
+  }  // namespace detail
+
   /**
    * The parallax corrected strategy with offset applied.
    */
@@ -317,22 +355,9 @@ namespace dxtbx { namespace model {
       DXTBX_ASSERT(dx_.accessor()[0] == panel.get_image_size()[1]);
       DXTBX_ASSERT(dx_.accessor()[1] == panel.get_image_size()[0]);
 
-      // Do a naive mapping first
+      // Map to the ideal pixel position, then find the observed position
       vec2<double> px = SimplePxMmStrategy::to_pixel(panel, xy);
-
-      // Apply the correction
-      int i = (int)std::floor(px[0]);
-      int j = (int)std::floor(px[1]);
-      if (i < 0) i = 0;
-      if (j < 0) j = 0;
-      if (i >= dx_.accessor()[1]) i = dx_.accessor()[1] - 1;
-      if (j >= dx_.accessor()[0]) j = dx_.accessor()[0] - 1;
-      double dx = dx_(j, i);
-      double dy = dy_(j, i);
-      px[0] += dx;
-      px[1] += dy;
-
-      return px;
+      return detail::offset_map_inverse(dx_, dy_, px);
     }
 
     std::string strategy_name() const {
@@ -438,22 +463,9 @@ namespace dxtbx { namespace model {
       DXTBX_ASSERT(dx_.accessor()[0] == panel.get_image_size()[1]);
       DXTBX_ASSERT(dx_.accessor()[1] == panel.get_image_size()[0]);
 
-      // Do a naive mapping first
+      // Map to the ideal pixel position, then find the observed position
       vec2<double> px = ParallaxCorrectedPxMmStrategy::to_pixel(panel, xy);
-
-      // Apply the correction
-      int i = (int)std::floor(px[0]);
-      int j = (int)std::floor(px[1]);
-      if (i < 0) i = 0;
-      if (j < 0) j = 0;
-      if (i >= dx_.accessor()[1]) i = dx_.accessor()[1] - 1;
-      if (j >= dx_.accessor()[0]) j = dx_.accessor()[0] - 1;
-      double dx = dx_(j, i);
-      double dy = dy_(j, i);
-      px[0] += dx;
-      px[1] += dy;
-
-      return px;
+      return detail::offset_map_inverse(dx_, dy_, px);
     }
 
     std::string strategy_name() const {
