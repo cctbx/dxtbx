@@ -8,6 +8,7 @@ import boost_adaptbx.boost.python
 
 import dxtbx.format.image  # noqa: F401, import dependency for unpickling
 import dxtbx.format.Registry
+import dxtbx.offset_maps
 from dxtbx.sequence_filenames import group_files_by_imageset, template_image_range
 
 try:
@@ -101,6 +102,47 @@ class MemReader:
     @staticmethod
     def master_path():
         return ""
+
+
+def _image_from_reference(key, maps):
+    return dxtbx.format.image.ImageDouble(
+        dxtbx.offset_maps.resolve_reference(key, maps)
+    )
+
+
+class _ImageReference:
+    """Pickled in place of the ImageDouble of an imageset's offset map."""
+
+    def __init__(self, key, maps):
+        self.key = key
+        self.maps = maps
+
+    def __reduce__(self):
+        return _image_from_reference, (self.key, self.maps)
+
+
+_imageset_data_getstate = ImageSetData.__getstate__
+
+
+@boost_adaptbx.boost.python.inject_into(ImageSetData)
+class _imageset_data:
+    def __getstate__(self):
+        """Pickle offset maps read with dxtbx.offset_maps.load by reference."""
+        state = list(_imageset_data_getstate(self))
+        # The lookups are (filename, data) pairs for mask, gain, pedestal, dx
+        # and dy, as in ImageSetDataPickleSuite::get_lookup_tuple
+        lookups = list(state[1])
+        for i in (3, 4):
+            filename, image = lookups[i]
+            if image.empty():
+                continue
+            reference = dxtbx.offset_maps.get_reference(image.tile(0).data())
+            # The reference must be to the whole map file, starting at panel 0
+            if reference is not None and reference[1] == 0:
+                key, _, maps = reference
+                lookups[i] = (filename, _ImageReference(key, maps))
+        state[1] = tuple(lookups)
+        return tuple(state)
 
 
 @boost_adaptbx.boost.python.inject_into(ImageSet)

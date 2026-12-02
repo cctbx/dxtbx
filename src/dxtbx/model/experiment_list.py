@@ -18,6 +18,7 @@ import natsort
 from tqdm import tqdm
 
 import dxtbx
+from dxtbx import offset_maps
 from dxtbx.format.Format import Format
 from dxtbx.format.FormatMultiImage import FormatMultiImage
 from dxtbx.format.image import ImageBool, ImageDouble
@@ -282,7 +283,7 @@ class ExperimentListDict:
         return mlist
 
     def _load_pickle_path(
-        self, imageset_data: dict, param: str
+        self, imageset_data: dict, param: str, load=None
     ) -> tuple[str | None, Any]:
         """
         Read a filename from an imageset dict and load if available. This is
@@ -293,6 +294,7 @@ class ExperimentListDict:
         Args:
             imageset_data: The dictionary holding imageset information
             param: The key name to lookup in the imageset dictionary
+            load: A function to read the file instead of pickle.load
 
         Returns:
             A tuple of (filename, data) where data has been loaded from
@@ -306,8 +308,11 @@ class ExperimentListDict:
         data = None
         if filename:
             try:
-                with open(filename, "rb") as fh:
-                    data = pickle.load(fh, encoding="bytes")
+                if load is not None:
+                    data = load(filename)
+                else:
+                    with open(filename, "rb") as fh:
+                        data = pickle.load(fh, encoding="bytes")
             except OSError:
                 pass
         else:
@@ -332,13 +337,14 @@ class ExperimentListDict:
         mask_filename, mask = self._load_pickle_path(imageset_data, "mask")
         gain_filename, gain = self._load_pickle_path(imageset_data, "gain")
         pedestal_filename, pedestal = self._load_pickle_path(imageset_data, "pedestal")
-        dx_filename, dx = self._load_pickle_path(imageset_data, "dx")
-        dy_filename, dy = self._load_pickle_path(imageset_data, "dy")
+        # Offset maps are shared between imagesets and pickled by reference
+        dx_filename, dx = self._load_pickle_path(imageset_data, "dx", offset_maps.load)
+        dy_filename, dy = self._load_pickle_path(imageset_data, "dy", offset_maps.load)
 
         # If dx, dy maps are expected then they must be loaded even when
         # self._check_format == False, because they affect the operation of
         # programs (dials.index, dials.refine) that do not need the image data.
-        if (dx_filename or dy_filename) and not all((dx, dx)):
+        if (dx_filename or dy_filename) and not all((dx, dy)):
             raise RuntimeError(
                 f"dx ({dx_filename}) and dy ({dy_filename}) maps are expected"
             )
