@@ -1,1 +1,1 @@
-With ``dx``, ``dy`` offset maps, pixel positions calculated from millimetre positions now convert back to the same millimetre positions where the maps vary.
+Offset (``dx``, ``dy``) maps are read once and shared between processes, which greatly reduces the memory ``dials.index`` and ``dials.integrate`` use with distortion maps, and pixel positions calculated with the maps now convert back to the same millimetre positions where the maps vary.

@@ -18,6 +18,7 @@ import libtbx.load_env
 from scitbx import matrix
 from scitbx.array_family import flex
 
+from dxtbx import offset_maps
 from dxtbx.imageset import ImageGrid, ImageSequence, ImageSet
 from dxtbx.model.beam import BeamFactory
 from dxtbx.model.crystal import CrystalFactory
@@ -148,6 +149,46 @@ __all__ = (
     "parallax_correction",
     "parallax_correction_inv",
 )
+
+
+# Offset maps read with dxtbx.offset_maps.load are pickled by reference
+
+
+def _offset_strategy_from_references(strategy_class, args, dx_reference, dy_reference):
+    dx_key, dx_index, dx_maps = dx_reference
+    dy_key, dy_index, dy_maps = dy_reference
+    dx = offset_maps.resolve_reference(dx_key, dx_maps)[dx_index]
+    dy = offset_maps.resolve_reference(dy_key, dy_maps)[dy_index]
+    return strategy_class(*args, dx, dy)
+
+
+def _reduce_offset_strategy(strategy, reduce_by_value):
+    """Pickle by reference if both maps are registered, otherwise by value."""
+    dx_reference = offset_maps.get_reference(strategy.dx())
+    dy_reference = offset_maps.get_reference(strategy.dy())
+    if dx_reference is None or dy_reference is None:
+        return reduce_by_value(strategy)
+    strategy_class, args = reduce_by_value(strategy)[:2]
+    return (
+        _offset_strategy_from_references,
+        (strategy_class, args[:-2], dx_reference, dy_reference),
+    )
+
+
+_offset_reduce_by_value = OffsetPxMmStrategy.__reduce__
+_offset_parallax_reduce_by_value = OffsetParallaxCorrectedPxMmStrategy.__reduce__
+
+
+@boost_adaptbx.boost.python.inject_into(OffsetPxMmStrategy)
+class _offset_px_mm_strategy:
+    def __reduce__(self):
+        return _reduce_offset_strategy(self, _offset_reduce_by_value)
+
+
+@boost_adaptbx.boost.python.inject_into(OffsetParallaxCorrectedPxMmStrategy)
+class _offset_parallax_corrected_px_mm_strategy:
+    def __reduce__(self):
+        return _reduce_offset_strategy(self, _offset_parallax_reduce_by_value)
 
 
 @boost_adaptbx.boost.python.inject_into(Detector)
