@@ -10,6 +10,7 @@
  */
 #include <boost/python.hpp>
 #include <boost/python/def.hpp>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <iostream>
@@ -19,6 +20,7 @@
 #include <scitbx/array_family/boost_python/flex_wrapper.h>
 #include <scitbx/constants.h>
 #include <dxtbx/model/panel.h>
+#include <dxtbx/model/optics.h>
 #include <dxtbx/model/boost_python/to_from_dict.h>
 #include <dxtbx/model/boost_python/pickle_suite.h>
 
@@ -181,6 +183,30 @@ namespace dxtbx { namespace model { namespace boost_python {
     vec2<double> pixel_to_millimeter(Panel &panel, vec2<double> px) {
       return panel.pixel_to_millimeter(px);
     }
+
+    /**
+     * An Optics model from its dictionary. A term that is missing is zero, and
+     * an unknown key is an error, so that no term is dropped without notice.
+     */
+    Optics optics_from_dict(boost::python::dict d) {
+      using boost::python::extract;
+      const char *known[] = {
+        "axis", "clip_radius", "elliptical", "radial", "spiral", "parabolic"};
+      boost::python::list keys = d.keys();
+      for (std::size_t i = 0; i < boost::python::len(keys); ++i) {
+        std::string key = extract<std::string>(keys[i]);
+        if (std::find(known, known + 6, key) == known + 6) {
+          throw DXTBX_ERROR("Unknown key in optics: " + key);
+        }
+      }
+      Optics zero(vec2<double>(0, 0), 0);
+      return Optics(extract<vec2<double>>(d["axis"]),
+                    extract<double>(d["clip_radius"]),
+                    extract<vec2<double>>(d.get("elliptical", zero.elliptical())),
+                    extract<double>(d.get("radial", zero.radial())),
+                    extract<double>(d.get("spiral", zero.spiral())),
+                    extract<vec2<double>>(d.get("parabolic", zero.parabolic())));
+    }
   }  // namespace panel_detail
 
   Panel *panel_from_dict_with_offset(
@@ -270,6 +296,19 @@ namespace dxtbx { namespace model { namespace boost_python {
     boost::python::dict result;
     std::string name = obj->name();
     result["type"] = name;
+    const OpticsPxMmStrategy *strategy =
+      dynamic_cast<const OpticsPxMmStrategy *>(obj.get());
+    if (strategy != NULL) {
+      Optics optics = strategy->optics();
+      boost::python::dict d;
+      d["axis"] = optics.axis();
+      d["clip_radius"] = optics.clip_radius();
+      d["elliptical"] = optics.elliptical();
+      d["radial"] = optics.radial();
+      d["spiral"] = optics.spiral();
+      d["parabolic"] = optics.parabolic();
+      result["optics"] = d;
+    }
     return result;
   }
   template <>
@@ -343,6 +382,10 @@ namespace dxtbx { namespace model { namespace boost_python {
           // throw DXTBX_ERROR("The offset arrays need to be set for
           // OffsetParallaxCorrectedPxMmStrategy");
         }
+      } else if (name == "OpticsPxMmStrategy") {
+        result->set_px_mm_strategy(
+          std::make_shared<OpticsPxMmStrategy>(panel_detail::optics_from_dict(
+            boost::python::extract<boost::python::dict>(st["optics"]))));
       } else {
         throw DXTBX_ERROR("Unknown px_mm_strategy");
       }
