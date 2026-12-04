@@ -4,12 +4,13 @@ import pickle
 
 import pytest
 
+import libtbx.phil
 from scitbx.array_family import flex
 
 from dxtbx.format.image import ImageDouble
 from dxtbx.imageset import ImageSetFactory
 from dxtbx.model import Detector, Optics, OpticsPxMmStrategy
-from dxtbx.model.detector import DetectorFactory
+from dxtbx.model.detector import DetectorFactory, detector_phil_scope
 
 
 @pytest.fixture
@@ -53,3 +54,12 @@ def test_dx_dy_maps_refused_with_optics(detector, tmp_path):
     imageset.external_lookup.dy.data = g
     with pytest.raises(RuntimeError, match="optics model"):
         imageset.update_detector_px_mm_data()
+
+
+def test_panel_phil_keeps_optics(detector):
+    strategy = detector[0].get_px_mm_strategy()
+    params = detector_phil_scope.fetch(
+        libtbx.phil.parse("detector.panel { id = 0; gain = 4 }")
+    ).extract()
+    DetectorFactory.overwrite_from_phil(params, detector)
+    assert detector[0].get_px_mm_strategy() == strategy
