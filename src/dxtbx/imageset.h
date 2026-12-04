@@ -666,13 +666,51 @@ public:
     typedef scitbx::af::versa<double, scitbx::af::c_grid<2> > array_type;
     typedef scitbx::af::const_ref<double, scitbx::af::c_grid<2> > const_ref_type;
 
-    // Get the multi-tile data, gain and pedestal
+    // Get the multi-tile data and any external gain and pedestal maps
     DXTBX_ASSERT(index < indices_.size());
     Image<double> data = get_raw_data_as_double(index);
-    Image<double> gain = get_gain(index);
-    Image<double> dark = get_pedestal(index);
+    Image<double> gain = external_lookup().gain().get_data();
+    Image<double> dark = external_lookup().pedestal().get_data();
     DXTBX_ASSERT(gain.n_tiles() == 0 || data.n_tiles() == gain.n_tiles());
     DXTBX_ASSERT(dark.n_tiles() == 0 || data.n_tiles() == dark.n_tiles());
+
+    // Where there is no external map, use each panel's scalar gain and
+    // pedestal, under the same conditions as get_gain and get_pedestal
+    detector_ptr detector;
+    std::vector<double> panel_gain, panel_dark;
+    if (gain.empty() || dark.empty()) {
+      detector = get_detector_for_image(index);
+      DXTBX_ASSERT(detector != NULL);
+      if (gain.empty()) {
+        bool need_gain = false;
+        for (std::size_t i = 0; i < detector->size(); ++i) {
+          panel_gain.push_back((*detector)[i].get_gain());
+          if (panel_gain[i] <= 0) {
+            need_gain = false;
+            break;
+          } else if (std::abs(panel_gain[i] - 1.0) > 1e-7) {
+            need_gain = true;
+          }
+        }
+        if (!need_gain) {
+          panel_gain.clear();
+        }
+      }
+      if (dark.empty()) {
+        bool need_dark = false;
+        for (std::size_t i = 0; i < detector->size(); ++i) {
+          panel_dark.push_back((*detector)[i].get_pedestal());
+          if (std::abs(panel_dark[i]) > 1e-7) {
+            need_dark = true;
+          }
+        }
+        if (!need_dark) {
+          panel_dark.clear();
+        }
+      }
+    }
+    DXTBX_ASSERT(panel_gain.empty() || panel_gain.size() == data.n_tiles());
+    DXTBX_ASSERT(panel_dark.empty() || panel_dark.size() == data.n_tiles());
 
     // Loop through tiles
     Image<double> result;
@@ -691,8 +729,12 @@ public:
       // Check gain and dark sizes
       DXTBX_ASSERT(g.size() == 0 || r.accessor().all_eq(g.accessor()));
       DXTBX_ASSERT(p.size() == 0 || r.accessor().all_eq(p.accessor()));
+      if (!panel_gain.empty() || !panel_dark.empty()) {
+        scitbx::af::tiny<std::size_t, 2> size = (*detector)[i].get_image_size();
+        DXTBX_ASSERT(r.accessor().all_eq(scitbx::af::c_grid<2>(size[1], size[0])));
+      }
 
-      if (p.size() == 0 && g.size() == 0) {
+      if (p.size() == 0 && g.size() == 0 && panel_dark.empty() && panel_gain.empty()) {
         // Nothing to apply, save the copy
         result.push_back(ImageTile<double>(data.tile(i).data()));
       } else {
@@ -700,21 +742,41 @@ public:
         array_type c(r.accessor(),
                      scitbx::af::init_functor_null<array_type::value_type>());
 
-        // Copy the data values
-        std::uninitialized_copy(r.begin(), r.end(), c.begin());
-
-        // Apply dark
-        if (p.size() > 0) {
-          for (std::size_t j = 0; j < r.size(); ++j) {
-            c[j] = c[j] - p[j];
-          }
-        }
-
-        // Apply gain
+        // Apply dark, then gain; a missing correction subtracts 0 or divides
+        // by 1, which leaves every value unchanged
+        const double *rp = r.begin();
+        const double *pp = p.begin();
+        const double *gp = g.begin();
+        double *cp = c.begin();
+        const double p0 = panel_dark.empty() ? 0.0 : panel_dark[i];
+        const double g0 = panel_gain.empty() ? 1.0 : panel_gain[i];
+        const std::size_t n = r.size();
         if (g.size() > 0) {
-          for (std::size_t j = 0; j < r.size(); ++j) {
-            DXTBX_ASSERT(g[j] > 0);
-            c[j] = c[j] / g[j];
+          // Check the whole gain map before dividing, so the loops vectorise
+          bool positive = true;
+          for (std::size_t j = 0; j < n; ++j) {
+            positive &= gp[j] > 0;
+          }
+          DXTBX_ASSERT(positive);
+          if (p.size() > 0) {
+            for (std::size_t j = 0; j < n; ++j) {
+              cp[j] = (rp[j] - pp[j]) / gp[j];
+            }
+          } else {
+            for (std::size_t j = 0; j < n; ++j) {
+              cp[j] = (rp[j] - p0) / gp[j];
+            }
+          }
+        } else {
+          DXTBX_ASSERT(n == 0 || g0 > 0);
+          if (p.size() > 0) {
+            for (std::size_t j = 0; j < n; ++j) {
+              cp[j] = (rp[j] - pp[j]) / g0;
+            }
+          } else {
+            for (std::size_t j = 0; j < n; ++j) {
+              cp[j] = (rp[j] - p0) / g0;
+            }
           }
         }
 
