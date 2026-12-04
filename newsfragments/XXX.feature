@@ -1,0 +1,1 @@
+Add an ``Optics`` model of electron diffraction lens distortion that can be applied to detector panels. It is a model-based alternative to dx, dy maps, which are still supported, that uses less memory and simplifies the handling of lens distortion.
