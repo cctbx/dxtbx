@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Union
 import bitshuffle
 import cbor
 import numpy as np
-from PSCalib.GeometryAccess import GeometryAccess
 
 from cctbx import factor_ev_angstrom, factor_kev_angstrom
 from cctbx.eltbx import attenuation_coefficient
@@ -17,6 +16,12 @@ from scitbx.matrix import col
 from dxtbx.format.Stream import StreamClass
 from dxtbx.model import BeamBase, Detector, ParallaxCorrectedPxMmStrategy, Spectrum
 from dxtbx.model.experiment_list import Experiment, ExperimentList
+
+try:
+    from PSCalib.GeometryAccess import GeometryAccess
+except ModuleNotFoundError:
+    # psana2 (the lcls2 conda environment) has no PSCalib package
+    from psana.pscalib.geometry.GeometryAccess import GeometryAccess
 
 if TYPE_CHECKING:
     import zmq
