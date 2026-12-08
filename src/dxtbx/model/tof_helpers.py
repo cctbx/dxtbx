@@ -4,11 +4,12 @@ import logging
 import re
 import xml
 from pathlib import Path
-from typing import Dict, Generic, List, Tuple, TypeVar
+from typing import TYPE_CHECKING, Dict, Generic, List, Tuple, TypeVar
 
 import numpy as np
-from scipy.constants import Planck, m_n
-from scipy.interpolate import interp1d
+
+if TYPE_CHECKING:
+    from scipy.interpolate import interp1d
 
 import cctbx.array_family.flex as flex
 
@@ -37,6 +38,8 @@ def wavelength_from_tof(
 
     return (A)
     """
+    from scipy.constants import Planck, m_n
+
     return ((Planck * tof) / (m_n * distance)) * 10**10
 
 
@@ -47,6 +50,7 @@ def tof_from_wavelength(
     wavelength (A)
     return (s)
     """
+    from scipy.constants import Planck, m_n
 
     wavelength = wavelength * 10**-10
 
@@ -58,6 +62,8 @@ def frame_to_tof_interpolator(frames: list[float], tof: list[float]) -> interp1d
     ToF can vary nonlinearly with frame number.
     A cubic spline is used to better account for these cases.
     """
+    from scipy.interpolate import interp1d
+
     assert min(frames) >= 0
     assert min(tof) >= 0
     assert len(frames) == len(tof)
@@ -71,6 +77,8 @@ def tof_to_frame_interpolator(tof: list[float], frames: list[float]) -> interp1d
     ToF can vary nonlinearly with frame number.
     A cubic spline is used to better account for these cases.
     """
+    from scipy.interpolate import interp1d
+
     assert min(frames) >= 0
     assert min(tof) >= 0
     assert len(frames) == len(tof)

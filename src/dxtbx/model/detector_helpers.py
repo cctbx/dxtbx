@@ -14,11 +14,6 @@ if TYPE_CHECKING:
 
     from dxtbx.model import Detector, Panel
 
-try:
-    import sklearn.cluster
-except ImportError:
-    sklearn = None
-
 Float2 = tuple[float, float]
 Float4 = tuple[float, float, float, float]
 
@@ -336,6 +331,11 @@ def get_detector_projection_2d_axes(
     """
     Project panel origins, fast and slow axes onto the best-fitting 2D plane.
     """
+
+    try:
+        import sklearn.cluster
+    except ImportError:
+        sklearn = None
 
     # Extract panel vertices
     vertices: list[matrix.rec] = []
