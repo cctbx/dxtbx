@@ -11,8 +11,11 @@
 #include <memory>
 #include <boost/python.hpp>
 #include <boost/python/def.hpp>
+#include <scitbx/array_family/flex_types.h>
+#include <scitbx/array_family/shared.h>
 #include <dxtbx/model/panel.h>
 #include <dxtbx/model/pixel_to_millimeter.h>
+#include <dxtbx/model/optics.h>
 
 namespace dxtbx { namespace model { namespace boost_python {
 
@@ -79,6 +82,50 @@ namespace dxtbx { namespace model { namespace boost_python {
     }
   };
 
+  struct OpticsPickleSuite : boost::python::pickle_suite {
+    static boost::python::tuple getinitargs(const Optics& obj) {
+      return boost::python::make_tuple(obj.axis(),
+                                       obj.clip_radius(),
+                                       obj.elliptical(),
+                                       obj.radial(),
+                                       obj.spiral(),
+                                       obj.parabolic());
+    }
+  };
+
+  struct OpticsPxMmStrategyPickleSuite : boost::python::pickle_suite {
+    static boost::python::tuple getinitargs(const OpticsPxMmStrategy& obj) {
+      return boost::python::make_tuple(obj.optics());
+    }
+  };
+
+  static scitbx::af::shared<vec2<double> > Optics_correction_array(
+    const Optics& optics,
+    scitbx::af::const_ref<vec2<double> > q) {
+    scitbx::af::shared<vec2<double> > result(q.size());
+    for (std::size_t i = 0; i < q.size(); ++i) {
+      result[i] = optics.correction(q[i]);
+    }
+    return result;
+  }
+
+  static scitbx::af::shared<vec2<double> > OpticsPxMmStrategy_correction_array(
+    const OpticsPxMmStrategy& strategy,
+    const Panel& panel,
+    scitbx::af::const_ref<vec2<double> > mm) {
+    scitbx::af::shared<vec2<double> > result(mm.size());
+    for (std::size_t i = 0; i < mm.size(); ++i) {
+      result[i] = strategy.correction(panel, mm[i]);
+    }
+    return result;
+  }
+
+  static vec2<double> OpticsPxMmStrategy_correction(const OpticsPxMmStrategy& strategy,
+                                                    const Panel& panel,
+                                                    vec2<double> mm) {
+    return strategy.correction(panel, mm);
+  }
+
   vec2<double> to_millimeter(PxMmStrategy& strategy, Panel& panel, tiny<double, 2> xy) {
     return strategy.to_millimeter(panel, xy);
   }
@@ -123,11 +170,40 @@ namespace dxtbx { namespace model { namespace boost_python {
       .def("dy", &OffsetParallaxCorrectedPxMmStrategy::dy)
       .def_pickle(OffsetParallaxCorrectedPxMmStrategyPickleSuite());
 
+    class_<Optics>("Optics", no_init)
+      .def(init<vec2<double>, double, vec2<double>, double, double, vec2<double> >(
+        (arg("axis"),
+         arg("clip_radius"),
+         arg("elliptical") = vec2<double>(0, 0),
+         arg("radial") = 0,
+         arg("spiral") = 0,
+         arg("parabolic") = vec2<double>(0, 0))))
+      .def("axis", &Optics::axis)
+      .def("clip_radius", &Optics::clip_radius)
+      .def("elliptical", &Optics::elliptical)
+      .def("radial", &Optics::radial)
+      .def("spiral", &Optics::spiral)
+      .def("parabolic", &Optics::parabolic)
+      .def("correction", &Optics_correction_array, (arg("q")))
+      .def("correction", &Optics::correction, (arg("q")))
+      .def("__str__", &Optics::to_string)
+      .def_pickle(OpticsPickleSuite());
+
+    class_<OpticsPxMmStrategy, bases<SimplePxMmStrategy> >("OpticsPxMmStrategy",
+                                                           no_init)
+      .def(init<const Optics&>((arg("optics"))))
+      .def("optics", &OpticsPxMmStrategy::optics)
+      .def(
+        "correction", &OpticsPxMmStrategy_correction_array, (arg("panel"), arg("mm")))
+      .def("correction", &OpticsPxMmStrategy_correction, (arg("panel"), arg("mm")))
+      .def_pickle(OpticsPxMmStrategyPickleSuite());
+
     register_ptr_to_python<std::shared_ptr<PxMmStrategy> >();
     register_ptr_to_python<std::shared_ptr<SimplePxMmStrategy> >();
     register_ptr_to_python<std::shared_ptr<ParallaxCorrectedPxMmStrategy> >();
     register_ptr_to_python<std::shared_ptr<OffsetPxMmStrategy> >();
     register_ptr_to_python<std::shared_ptr<OffsetParallaxCorrectedPxMmStrategy> >();
+    register_ptr_to_python<std::shared_ptr<OpticsPxMmStrategy> >();
   }
 
 }}}  // namespace dxtbx::model::boost_python
