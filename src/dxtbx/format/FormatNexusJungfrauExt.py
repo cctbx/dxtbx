@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sys
-
 import h5py
 import numpy as np
 
@@ -39,7 +37,7 @@ this format class) and B is the hdf5 file provided by SWISSFEL containing the wa
 class FormatNexusJungfrauExt(FormatNexus):
     @staticmethod
     def understand(image_file):
-        #if "xfel" not in sys.modules:
+        # if "xfel" not in sys.modules:
         #    return False
         with h5py.File(image_file, "r") as handle:
             # Note, in the future this class might support more instruments,

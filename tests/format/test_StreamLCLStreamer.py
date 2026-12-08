@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
+import types
+
 import bitshuffle
 import cbor
 import numpy as np
@@ -78,3 +82,23 @@ def test_uncompressed_spectrometer() -> None:
     assert np.array_equal(reader._decode_spectrometer(plain), spectrum)
     assert np.array_equal(reader._decode_spectrometer(packed), spectrum)
     assert reader._decode_spectrometer(reader.decode(cbor.dumps(fields))) is None
+
+
+def test_geometry_access_psana2_fallback(monkeypatch) -> None:
+    """Without PSCalib (psana2 environments), GeometryAccess comes from
+    psana.pscalib.geometry, as SegGeometryStore already does."""
+    import dxtbx.format.StreamLCLStreamer as module
+
+    sentinel = object()
+    fake = types.ModuleType("psana.pscalib.geometry.GeometryAccess")
+    fake.GeometryAccess = sentinel
+    for name in ("psana", "psana.pscalib", "psana.pscalib.geometry"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "psana.pscalib.geometry.GeometryAccess", fake)
+    monkeypatch.setitem(sys.modules, "PSCalib.GeometryAccess", None)
+    try:
+        importlib.reload(module)
+        assert module.GeometryAccess is sentinel
+    finally:
+        monkeypatch.undo()
+        importlib.reload(module)
