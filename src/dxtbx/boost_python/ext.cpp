@@ -5,6 +5,7 @@
 #include <scitbx/constants.h>
 #include <scitbx/vec2.h>
 #include <boost_adaptbx/python_streambuf.h>
+#include <algorithm>
 #include <cstdint>
 #include <cctype>
 #include <fstream>
@@ -33,9 +34,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned char));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -49,9 +49,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned short));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -65,9 +64,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned int));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back(data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -88,9 +86,8 @@ namespace dxtbx { namespace boost_python {
       data[j] = x >> 8 | x << 8;
     }
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -112,9 +109,8 @@ namespace dxtbx { namespace boost_python {
       data[j] = (x << 24) | (x << 8 & 0xff0000) | (x >> 8 & 0xff00) | (x >> 24);
     }
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back(data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -128,9 +124,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(short));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -144,9 +139,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(int));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((int)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
@@ -160,9 +154,8 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(float));
 
-    for (size_t j = 0; j < count; j++) {
-      result.push_back((double)data[j]);
-    }
+    result.resize(count);
+    std::copy(data.begin(), data.end(), result.begin());
 
     return result;
   }
