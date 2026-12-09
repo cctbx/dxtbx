@@ -689,10 +689,9 @@ public:
         use_pedestal = use_pedestal || std::abs(detector[i].get_pedestal()) > 1e-7;
       }
       if ((use_gain && need_gain) || use_pedestal) {
-        DXTBX_ASSERT(data.n_tiles() == detector.size());
         Image<double> result;
         for (std::size_t i = 0; i < data.n_tiles(); ++i) {
-          double g = (use_gain && need_gain) ? detector[i].get_gain() : 1.0;
+          double g = use_gain && need_gain ? detector[i].get_gain() : 1.0;
           double p = use_pedestal ? detector[i].get_pedestal() : 0.0;
           const_ref_type r = data.tile(i).data().const_ref();
           array_type c(r.accessor(),
