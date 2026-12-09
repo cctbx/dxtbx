@@ -862,7 +862,7 @@ public:
           external_mask.tile(i).data().const_ref();
         DXTBX_ASSERT(m1.accessor().all_eq(m2.accessor()));
         for (std::size_t j = 0; j < m1.size(); ++j) {
-          m1[j] = m1[j] && m2[j];
+          m1[j] = m1[j] & m2[j];
         }
       }
     }
