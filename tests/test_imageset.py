@@ -671,6 +671,28 @@ def test_get_corrected_data(centroid_files):
     assert flex.mean(data3) == pytest.approx(flex.mean(data2) - 1.0 / 2.0)
 
 
+def test_get_corrected_data_multi_panel(dials_data):
+    pytest.importorskip("h5py")
+    filename = dials_data("image_examples") / "SACLA-MPCCD-run266702-0-subset.h5"
+    format_class = dxtbx.format.Registry.get_format_class_for_file(filename)
+    iset = format_class.get_imageset([filename])
+
+    # Distinct scalar gain and pedestal per panel; no external maps are set
+    detector = iset.get_detector(0)
+    for i, panel in enumerate(detector):
+        panel.set_gain(2.0 + i)
+        panel.set_pedestal(1.0 + i)
+
+    raw = iset.get_raw_data(0)
+    corrected = iset.get_corrected_data(0)
+    assert len(corrected) == len(detector) > 1
+    for i, panel in enumerate(detector):
+        expected = (raw[i].as_double() - panel.get_pedestal()) / panel.get_gain()
+        assert (corrected[i] == expected).all_eq(True)
+
+    iset.reader().nullify_format_instance()
+
+
 def test_multi_panel_gain_map(dials_data):
     pytest.importorskip("h5py")
     filename = dials_data("image_examples") / "SACLA-MPCCD-run266702-0-subset.h5"

@@ -1,0 +1,1 @@
+`ImageSet.get_corrected_data`: apply each panel's scalar detector gain and pedestal directly instead of building image-sized maps.

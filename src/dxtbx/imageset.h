@@ -669,6 +669,55 @@ public:
     // Get the multi-tile data, gain and pedestal
     DXTBX_ASSERT(index < indices_.size());
     Image<double> data = get_raw_data_as_double(index);
+
+    // Without external maps, gain and pedestal are per-panel constants (as
+    // decided in get_gain/get_pedestal): apply them without building maps.
+    if (external_lookup().gain().get_data().empty()
+        && external_lookup().pedestal().get_data().empty()) {
+      detector_ptr detector_p = get_detector_for_image(index);
+      DXTBX_ASSERT(detector_p != NULL);
+      const Detector &detector = *detector_p;
+      bool use_gain = true, need_gain = false, use_pedestal = false;
+      for (std::size_t i = 0; i < detector.size(); ++i) {
+        double g = detector[i].get_gain();
+        if (g <= 0) {
+          use_gain = false;
+          break;
+        } else if (std::abs(g - 1.0) > 1e-7) {
+          need_gain = true;
+        }
+      }
+      use_gain = use_gain && need_gain;
+      for (std::size_t i = 0; i < detector.size(); ++i) {
+        use_pedestal = use_pedestal || std::abs(detector[i].get_pedestal()) > 1e-7;
+      }
+      Image<double> result;
+      if (!use_gain && !use_pedestal) {
+        for (std::size_t i = 0; i < data.n_tiles(); ++i) {
+          result.push_back(ImageTile<double>(data.tile(i).data()));
+        }
+        return result;
+      }
+      DXTBX_ASSERT(data.n_tiles() == detector.size());
+      for (std::size_t i = 0; i < data.n_tiles(); ++i) {
+        const_ref_type r = data.tile(i).data().const_ref();
+        scitbx::af::tiny<std::size_t, 2> size = detector[i].get_image_size();
+        DXTBX_ASSERT(r.accessor().all_eq(scitbx::af::c_grid<2>(size[1], size[0])));
+        double g = use_gain ? detector[i].get_gain() : 1.0;
+        double p = use_pedestal ? detector[i].get_pedestal() : 0.0;
+        array_type c(r.accessor(),
+                     scitbx::af::init_functor_null<array_type::value_type>());
+        const double *rp = r.begin();
+        double *cp = c.begin();
+        const std::size_t n = r.size();
+        for (std::size_t j = 0; j < n; ++j) {
+          cp[j] = (rp[j] - p) / g;
+        }
+        result.push_back(ImageTile<double>(c));
+      }
+      return result;
+    }
+
     Image<double> gain = get_gain(index);
     Image<double> dark = get_pedestal(index);
     DXTBX_ASSERT(gain.n_tiles() == 0 || data.n_tiles() == gain.n_tiles());
