@@ -894,8 +894,19 @@ public:
    * @returns The mask
    */
   Image<bool> get_trusted_range_mask(Image<bool> mask, std::size_t index) {
+    // Compare int data directly: converting it to double is exact but costly
+    ImageBuffer raw = get_raw_data(index);
+    if (raw.is_int()) {
+      return get_trusted_range_mask(mask, raw.as_int(), index);
+    }
+    return get_trusted_range_mask(mask, get_raw_data_as_double(index), index);
+  }
+
+  template <typename T>
+  Image<bool> get_trusted_range_mask(Image<bool> mask,
+                                     Image<T> data,
+                                     std::size_t index) {
     Detector detector = detail::safe_dereference(get_detector_for_image(index));
-    Image<double> data = get_raw_data_as_double(index);
     DXTBX_ASSERT(mask.n_tiles() == data.n_tiles());
     DXTBX_ASSERT(data.n_tiles() == detector.size());
     for (std::size_t i = 0; i < detector.size(); ++i) {
