@@ -49,8 +49,9 @@ namespace dxtbx { namespace boost_python {
 
     is.read((char *)&data[0], count * sizeof(unsigned short));
 
-    result.resize(count);
-    std::copy(data.begin(), data.end(), result.begin());
+    for (size_t j = 0; j < count; j++) {
+      result.push_back((int)data[j]);
+    }
 
     return result;
   }
