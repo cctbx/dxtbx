@@ -596,7 +596,21 @@ def get_raw_data(
     else:
         data = list(nxdata.values())[0]
     all_data = []
-    sliced_outer = data[index]
+    uint32_source = False
+    if bit_depth == 32 and data.is_virtual and data.dtype == np.int64:
+        source = data.virtual_sources()[0]
+        uint32_source = (
+            source.file_name == "." and data.file[source.dset_name].dtype == np.uint32
+        )
+    if uint32_source:
+        # A virtual dataset over uint32 detector data presents as int64. Read the
+        # uint32 values directly and reinterpret them as int32 (the same wrapping
+        # that astype(int32) would apply), avoiding two full-frame conversions.
+        sliced_outer = np.empty(data.shape[1:], dtype=np.uint32)
+        data.read_direct(sliced_outer, np.s_[index])
+        sliced_outer = sliced_outer.view(np.int32)
+    else:
+        sliced_outer = data[index]
     for module_slices in get_detector_module_slices(nxdetector):
         data_as_flex = _dataset_as_flex(
             sliced_outer, tuple(module_slices), bit_depth=bit_depth
