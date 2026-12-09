@@ -112,9 +112,11 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
             else:
                 top = 2**bit_depth
             for data in raw_data:
-                d1d = data.as_1d()
-                d1d.set_selected(d1d == top - 1, -1)
-                d1d.set_selected(d1d == top - 2, -2)
+                # Usually no pixel is at the top of the range
+                if flex.max(data) >= top - 2:
+                    d1d = data.as_1d()
+                    d1d.set_selected(d1d == top - 1, -1)
+                    d1d.set_selected(d1d == top - 2, -2)
         return raw_data
 
 
