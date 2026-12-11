@@ -184,20 +184,20 @@ namespace dxtbx { namespace model { namespace boost_python {
       return panel.get_pixel_lab_coord(px, attenuation_length);
     }
 
-    scitbx::af::versa<vec3<double>, scitbx::af::flex_grid<> > get_pixel_lab_coord_grid(
+    scitbx::af::versa<vec3<double>, scitbx::af::flex_grid<>> get_pixel_lab_coord_grid(
       const Panel &panel,
       int x0,
       int y0,
       std::size_t nx,
       std::size_t ny,
       double attenuation_length) {
-      scitbx::af::versa<vec3<double>, scitbx::af::flex_grid<> > result(
+      scitbx::af::versa<vec3<double>, scitbx::af::flex_grid<>> result(
         scitbx::af::flex_grid<>(ny, nx));
       panel.get_pixel_lab_coord_grid(
         x0,
         y0,
         attenuation_length,
-        scitbx::af::ref<vec3<double>, scitbx::af::c_grid<2> >(
+        scitbx::af::ref<vec3<double>, scitbx::af::c_grid<2>>(
           result.begin(), scitbx::af::c_grid<2>(ny, nx)));
       return result;
     }

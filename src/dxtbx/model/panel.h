@@ -223,12 +223,12 @@ namespace dxtbx { namespace model {
       int x0,
       int y0,
       double attenuation_length,
-      scitbx::af::ref<vec3<double>, scitbx::af::c_grid<2> > result) const {
+      scitbx::af::ref<vec3<double>, scitbx::af::c_grid<2>> result) const {
       DXTBX_ASSERT(convert_coord_ != NULL);
       std::size_t ny = result.accessor()[0];
       std::size_t nx = result.accessor()[1];
-      scitbx::af::shared<vec2<double> > xy(
-        ny * nx, scitbx::af::init_functor_null<vec2<double> >());
+      scitbx::af::shared<vec2<double>> xy(
+        ny * nx, scitbx::af::init_functor_null<vec2<double>>());
       for (std::size_t j = 0; j < ny; ++j) {
         for (std::size_t i = 0; i < nx; ++i) {
           xy[j * nx + i] = vec2<double>(x0 + (int)i, y0 + (int)j);
