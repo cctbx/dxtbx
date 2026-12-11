@@ -112,6 +112,51 @@ def test_get_pixel_lab_coord(detector):
     assert dcorner < eps
 
 
+@pytest.mark.parametrize(
+    "strategy", ["simple", "parallax", "offset", "offset_parallax"]
+)
+def test_get_pixel_lab_coord_grid(detector, strategy):
+    from scitbx.array_family import flex
+
+    from dxtbx.model import (
+        OffsetParallaxCorrectedPxMmStrategy,
+        OffsetPxMmStrategy,
+        ParallaxCorrectedPxMmStrategy,
+        SimplePxMmStrategy,
+    )
+
+    panel = detector[0]
+    dx = flex.double(flex.grid(512, 512), 0.01)
+    dy = flex.double(flex.grid(512, 512), -0.02)
+    if strategy == "simple":
+        panel.set_px_mm_strategy(SimplePxMmStrategy())
+    elif strategy == "parallax":
+        panel.set_px_mm_strategy(ParallaxCorrectedPxMmStrategy(3.28, 0.32))
+    elif strategy == "offset":
+        panel.set_px_mm_strategy(OffsetPxMmStrategy(dx, dy))
+    else:
+        panel.set_px_mm_strategy(
+            OffsetParallaxCorrectedPxMmStrategy(3.28, 0.32, dx, dy)
+        )
+    attenuation_length = 0.25
+    x0, y0, nx, ny = 100, 200, 7, 5
+    if strategy == "offset_parallax":
+        # Not implemented for this strategy, in either form
+        with pytest.raises(RuntimeError):
+            panel.get_pixel_lab_coord((x0, y0), attenuation_length)
+        with pytest.raises(RuntimeError):
+            panel.get_pixel_lab_coord_grid(x0, y0, nx, ny, attenuation_length)
+        return
+    grid = panel.get_pixel_lab_coord_grid(x0, y0, nx, ny, attenuation_length)
+    assert grid.all() == (ny, nx)
+    for j in range(ny):
+        for i in range(nx):
+            expected = panel.get_pixel_lab_coord((x0 + i, y0 + j), attenuation_length)
+            # The same arithmetic, but compilers may evaluate it in a different
+            # order under -ffast-math, so allow for rounding
+            assert grid[j, i] == pytest.approx(expected, rel=1e-13, abs=1e-12)
+
+
 def test_get_image_size_mm(detector):
     eps = 1e-7
     size = detector[0].get_image_size_mm()
