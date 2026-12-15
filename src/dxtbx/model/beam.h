@@ -79,7 +79,6 @@ namespace dxtbx { namespace model {
                                double polarization_fraction_tolerance,
                                double divergence_tolerance,
                                double sigma_divergence_tolerance,
-                               double flux_tolerance,
                                double transmission_tolerance,
                                double sample_to_source_distance_tolerance) const = 0;
     virtual void rotate_around_origin(vec3<double> axis, double angle) = 0;
@@ -492,7 +491,6 @@ namespace dxtbx { namespace model {
                                double polarization_fraction_tolerance,
                                double divergence_tolerance = 1e-6,
                                double sigma_divergence_tolerance = 1e-6,
-                               double flux_tolerance = 1e-6,
                                double transmission_tolerance = 1e-6,
                                double sample_to_source_tolerance = 1e-6) const {
       // scan varying model checks
@@ -516,7 +514,9 @@ namespace dxtbx { namespace model {
         }
       }
 
-      // static model checks
+      // static model checks. Flux is deliberately not compared: it does not
+      // affect the diffraction geometry and may vary during a scan, so it
+      // must not split a sweep on import.
       return std::abs(angle_safe(direction_, rhs.get_sample_to_source_direction()))
                <= direction_tolerance
              && std::abs(wavelength_ - rhs.get_wavelength()) <= wavelength_tolerance
@@ -528,7 +528,6 @@ namespace dxtbx { namespace model {
              && std::abs(divergence_ - rhs.get_divergence()) <= divergence_tolerance
              && std::abs(sigma_divergence_ - rhs.get_sigma_divergence())
                   <= sigma_divergence_tolerance
-             && std::abs(flux_ - rhs.get_flux()) <= flux_tolerance
              && std::abs(transmission_ - rhs.get_transmission())
                   <= transmission_tolerance
              && std::abs(sample_to_source_distance_
@@ -819,7 +818,6 @@ namespace dxtbx { namespace model {
                        double polarization_fraction_tolerance,
                        double divergence_tolerance = 1e-6,
                        double sigma_divergence_tolerance = 1e-6,
-                       double flux_tolerance = 1e-6,
                        double transmission_tolerance = 1e-6,
                        double sample_to_source_tolerance = 1e-6,
                        double wavelength_range_tolerance = 1e-6) const {
@@ -837,6 +835,7 @@ namespace dxtbx { namespace model {
           > wavelength_range_tolerance) {
         return false;
       }
+      // Flux is deliberately not compared (see Beam::is_similar_to)
       return std::abs(angle_safe(direction_, rhs.get_sample_to_source_direction()))
                <= direction_tolerance
              && std::abs(
@@ -844,7 +843,6 @@ namespace dxtbx { namespace model {
                   <= polarization_normal_tolerance
              && std::abs(polarization_fraction_ - rhs.get_polarization_fraction())
                   <= polarization_fraction_tolerance
-             && std::abs(flux_ - rhs.get_flux()) <= flux_tolerance
              && std::abs(transmission_ - rhs.get_transmission())
                   <= transmission_tolerance
              && std::abs(sample_to_source_distance_
