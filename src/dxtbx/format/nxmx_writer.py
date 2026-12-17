@@ -6,7 +6,10 @@ writer.write_nxmx("example.h5")
 
 from __future__ import annotations
 
+import collections
+import concurrent.futures
 import datetime
+import logging
 import os
 import sys
 
@@ -14,6 +17,7 @@ import h5py
 import numpy as np
 from dials.util.options import ArgumentParser, flatten_experiments
 
+import libtbx
 from cctbx import factor_ev_angstrom
 from libtbx import easy_pickle
 from libtbx.phil import parse
@@ -50,11 +54,18 @@ phil_scope = parse(
     .help = Override the trusted range
   compression = gzip
     .type = str
-    .help = Compression to apply to the data
+    .help = Compression to apply to the data: gzip, lzf, none, or bslz4 \
+            (bitshuffle with LZ4, HDF5 filter 32008, as Eiger detectors write, \
+            needs hdf5plugin). Each image is stored as one chunk.
+  nproc = Auto
+    .type = int(value_min=1)
+    .help = Number of processes reading and compressing images in parallel \
+            (Auto: every available CPU)
   dtype = None
     .type = str
     .help = Override the data type. If data is floats and an integer type is specified, \
-            the data is first rounded.
+            the data is first rounded. By default integer data is written as int32 \
+            and floating point data as float64.
   nexus_details {
     instrument_name = None
       .type = str
@@ -125,6 +136,107 @@ phil_scope = parse(
 #   https://manual.nexusformat.org/design.html#design-coordinatesystem
 IMGCIF_TO_MCSTAS = matrix.diag([-1, 1, -1])
 
+logger = logging.getLogger(__name__)
+
+
+def compression_kwargs(compression):
+    """h5py create_dataset keyword arguments for the compression parameter"""
+    if compression is None or str(compression).lower() in ("none", "no", "false"):
+        return {}
+    name = str(compression).lower()
+    if name in ("bslz4", "bitshuffle_lz4", "bitshuffle"):
+        try:
+            import hdf5plugin
+        except ImportError:
+            raise Sorry("compression=bslz4 needs the hdf5plugin package")
+        return dict(hdf5plugin.Bitshuffle(cname="lz4"))
+    return {"compression": compression}
+
+
+def frame_to_numpy(data, dtype=None):
+    """
+    One image (a flex array, or a tuple of them for a multi-panel detector) as a
+    numpy array of shape (slow, fast) or (panel, slow, fast). dtype is the dtype
+    parameter; by default integer data is int32 (as flex.int) and floating point
+    data float64.
+    """
+    if not isinstance(data, tuple):
+        data = (data,)
+    if len({d.focus() for d in data}) != 1:
+        raise ValueError("All panels must have the same size")
+
+    dataisint = []
+    for panel_data in data:
+        assert len(panel_data.focus()) == 2
+        if isinstance(panel_data, flex.int):
+            dataisint.append(True)
+        elif isinstance(panel_data, flex.double):
+            dataisint.append(False)
+        else:
+            raise TypeError("Ints or doubles are required")
+    assert all(dataisint) or not any(dataisint), "Mix of ints and doubles found"
+    dataisint = all(dataisint)
+
+    if dtype:
+        if dtype in ["int", "float"]:
+            dtype = int if dtype == "int" else float
+        target = np.dtype(dtype)
+        if not dataisint and np.issubdtype(target, np.integer):
+            data = [p.iround() for p in data]
+    else:
+        target = np.dtype(np.int32 if dataisint else np.float64)
+
+    arrays = [flumpy.to_numpy(d) for d in data]
+    array = np.stack(arrays) if len(arrays) > 1 else arrays[0]
+    return np.ascontiguousarray(array, dtype=target)
+
+
+def encode_chunk(array, kwargs):
+    """
+    The stored bytes of one whole-frame chunk holding array, compressed by HDF5
+    itself with the filters in kwargs (in an in-memory file), so the result is
+    exactly what HDF5 would write. Returns (filter_mask, bytes).
+    """
+    if not kwargs:
+        return 0, array.tobytes()
+    shape = (1, *array.shape)
+    with h5py.File(
+        f"chunk-{os.getpid()}", "w", driver="core", backing_store=False
+    ) as f:
+        dset = f.create_dataset("d", shape, chunks=shape, dtype=array.dtype, **kwargs)
+        dset[0] = array
+        filter_mask, chunk = dset.id.read_direct_chunk((0,) * len(shape))
+    return filter_mask, bytes(chunk)
+
+
+# Worker state for reading and compressing frames in parallel
+_worker = {}
+
+
+def _worker_init(imagesets, dtype, compression):
+    _worker["imagesets"] = imagesets
+    _worker["dtype"] = dtype
+    _worker["kwargs"] = compression_kwargs(compression)
+
+
+def _worker_encode(task):
+    imageset_index, image_index, dtype, shape = task
+    data = _worker["imagesets"][imageset_index].get_raw_data(image_index)
+    array = frame_to_numpy(data, _worker["dtype"])
+    if array.shape != shape:
+        raise ValueError(
+            f"Image {image_index} of imageset {imageset_index} has shape "
+            f"{array.shape}, expected {shape}"
+        )
+    return encode_chunk(array.astype(dtype, copy=False), _worker["kwargs"])
+
+
+def available_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
 
 class NXmxWriter:
     """Class for writing NXmx NeXus files from any dxtbx-supported format class"""
@@ -168,6 +280,7 @@ class NXmxWriter:
             if self.params.output_file is not None
             else "converted.h5"
         )
+        self.fill_defaults()
         self.handle = h5py.File(output_file_name, "w")
         f = self.handle
         f.attrs["NX_class"] = "NXroot"
@@ -204,6 +317,77 @@ class NXmxWriter:
         self.append_all_frames()
         self.add_scan_and_gonio()
 
+    def fill_defaults(self):
+        """
+        Fill in the NXmx metadata the images do not carry, or carry only partly,
+        when they were not given: start and end times from the scan's epochs (the
+        image headers' timestamps), "unknown" for the instrument and source, and the
+        file name stem for the sample. Logs a warning for each value filled in.
+        """
+        details = self.params.nexus_details
+        imagesets = getattr(self, "imagesets", None) or []
+        scan = getattr(self, "scan", None)
+
+        def warn(name, value, why):
+            logger.warning(
+                "nexus_details.%s not given: using %r (%s)", name, value, why
+            )
+
+        def iso(epoch):
+            return (
+                datetime.datetime.fromtimestamp(epoch, datetime.UTC)
+                .isoformat(timespec="milliseconds")
+                .replace("+00:00", "Z")
+            )
+
+        if not details.start_time or not details.end_time_estimated:
+            epochs = [e for e in (scan.get_epochs() if scan else []) if e > 0]
+            exposures = [
+                t for t in (scan.get_exposure_times() if scan else []) if t > 0
+            ]
+            n_images = sum(len(i) for i in imagesets)
+            start = end = None
+            why = end_why = "from the image timestamps"
+            if epochs:
+                start = epochs[0]
+                if len(epochs) > 1 and len(epochs) == len(scan):
+                    end = epochs[-1] + (max(exposures) if exposures else 0)
+                else:
+                    period = max(exposures) if exposures else 0
+                    end = start + n_images * period
+                    end_why = "the first image's timestamp plus %d images of %g s" % (
+                        n_images,
+                        period,
+                    )
+            elif imagesets:
+                try:
+                    start = end = os.path.getmtime(imagesets[0].get_path(0))
+                    why = end_why = "the first image file's modification time"
+                except (OSError, RuntimeError):
+                    pass
+            if start is not None:
+                if not details.start_time:
+                    details.start_time = iso(start)
+                    warn("start_time", details.start_time, why)
+                if not details.end_time_estimated:
+                    details.end_time_estimated = iso(end)
+                    warn("end_time_estimated", details.end_time_estimated, end_why)
+
+        for name in ("instrument_name", "source_name"):
+            if not getattr(details, name):
+                setattr(details, name, "unknown")
+                warn(name, "unknown", "not recorded in the images")
+
+        if not details.sample_name and imagesets:
+            iset = imagesets[0]
+            path = getattr(iset, "get_template", lambda: "")() or iset.get_path(0)
+            stem = os.path.basename(path).split(".")[0].rstrip("#").rstrip("_-")
+            if stem.endswith("_master"):
+                stem = stem[: -len("_master")]
+            if stem:
+                details.sample_name = stem
+                warn("sample_name", stem, "the image file name")
+
     def validate(self):
         if not self.params.nexus_details.instrument_name:
             raise ValueError("instrument_name is required.")
@@ -239,7 +423,7 @@ class NXmxWriter:
         dataset[()] = value
 
     def create_vector(self, handle, name, value, **attributes):
-        handle.create_dataset(name, (1,), data=[value], dtype="f")
+        handle.create_dataset(name, (1,), data=[value], dtype="f8")
         for key, attribute in attributes.items():
             handle[name].attrs[key] = attribute
 
@@ -663,14 +847,78 @@ class NXmxWriter:
             dset[-1] = wavelength
         handle["incident_wavelength"].attrs["units"] = "angstrom"
 
+    def _create_data_dataset(self, n_images, shape, dtype, resizable=False):
+        """entry/data/data, one chunk per image"""
+        entry = self.handle["entry"]
+        data_group = entry.create_group("data")
+        data_group.attrs["NX_class"] = "NXdata"
+        dset = data_group.create_dataset(
+            "data",
+            (n_images, *shape),
+            maxshape=(None, *shape) if resizable else None,
+            chunks=(1, *shape),
+            dtype=dtype,
+            **compression_kwargs(self.params.compression),
+        )
+        det = self.handle["entry/instrument/detector"]
+        if "bit_depth_readout" not in det:
+            self._create_scalar(det, "bit_depth_readout", "i", dset.dtype.itemsize * 8)
+        return dset
+
     def append_all_frames(self):
         """
-        Given a h5py handle, append all the data. from the imagesets in the
-        original experiment list.
+        Write all the images of the imagesets in the original experiment list.
+        With nproc > 1, worker processes read and compress the images and this
+        process writes the compressed chunks directly, in order.
         """
-        for imageset in self.imagesets:
-            for i in range(len(imageset)):
-                self.append_frame(data=imageset[i])
+        tasks = [
+            (s, i)
+            for s, imageset in enumerate(self.imagesets)
+            for i in range(len(imageset))
+        ]
+        if not tasks:
+            return
+        first = frame_to_numpy(self.imagesets[0].get_raw_data(0), self.params.dtype)
+        dset = self._create_data_dataset(len(tasks), first.shape, first.dtype)
+
+        nproc = self.params.nproc
+        if nproc is None or nproc is libtbx.Auto:
+            nproc = available_cpus()
+        nproc = max(1, min(nproc, len(tasks) - 1))
+
+        if nproc == 1:
+            dset[0] = first
+            for n, (s, i) in enumerate(tasks[1:], start=1):
+                array = frame_to_numpy(
+                    self.imagesets[s].get_raw_data(i), self.params.dtype
+                )
+                dset[n] = array.astype(first.dtype, copy=False)
+            return
+
+        kwargs = compression_kwargs(self.params.compression)
+        origin = (0,) * first.ndim
+        filter_mask, chunk = encode_chunk(first, kwargs)
+        dset.id.write_direct_chunk((0, *origin), chunk, filter_mask)
+        work = [(s, i, first.dtype, first.shape) for s, i in tasks[1:]]
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=nproc,
+            initializer=_worker_init,
+            initargs=(self.imagesets, self.params.dtype, self.params.compression),
+        ) as pool:
+            # Submit in windows so finished chunks waiting to be written stay bounded
+            window = 4 * nproc
+            pending = collections.deque()
+            n = 1
+            for task in work:
+                pending.append(pool.submit(_worker_encode, task))
+                if len(pending) >= window:
+                    filter_mask, chunk = pending.popleft().result()
+                    dset.id.write_direct_chunk((n, *origin), chunk, filter_mask)
+                    n += 1
+            while pending:
+                filter_mask, chunk = pending.popleft().result()
+                dset.id.write_direct_chunk((n, *origin), chunk, filter_mask)
+                n += 1
 
     def append_frame(self, index=None, data=None):
         """
@@ -679,66 +927,20 @@ class NXmxWriter:
         """
         if data is None:
             if index is None:
-                data = self.imagesets[0][0]
+                data = self.imagesets[0].get_raw_data(0)
             else:
-                data = self.imagesets[0][index]
-        if not isinstance(data, tuple):
-            data = (data,)
+                data = self.imagesets[0].get_raw_data(index)
+        array = frame_to_numpy(data, self.params.dtype)
 
-        if len(data) > 1:
-            assert len({d.focus() for d in data}) == 1
-            shape = len(data), data[0].focus()[0], data[0].focus()[1]
-        else:
-            shape = data[0].focus()[0], data[0].focus()[1]
-
-        dataisint = []
-        for panel_data in data:
-            assert len(panel_data.focus()) == 2
-            if isinstance(panel_data, flex.int):
-                dataisint.append(True)
-            elif isinstance(panel_data, flex.double):
-                dataisint.append(False)
-            else:
-                raise TypeError("Ints or doubles are required")
-        assert all(dataisint) or not any(dataisint), "Mix of ints and doubles found"
-        dataisint = all(dataisint)
-
-        if self.params.dtype:
-            if self.params.dtype in ["int", "float"]:
-                dtype = int if self.params.dtype == "int" else float
-            else:
-                dtype = np.dtype(self.params.dtype)
-            if not dataisint and np.issubdtype(dtype, np.integer):
-                data = [p.iround() for p in data]
-        else:
-            dtype = int if dataisint else float
-
-        det = self.handle["entry/instrument/detector"]
         entry = self.handle["entry"]
         if "data" in entry:
-            data_group = entry["data"]
-            dset = data_group["data"]
+            dset = entry["data"]["data"]
             dset.resize(dset.shape[0] + 1, axis=0)
         else:
-            data_group = entry.create_group("data")
-            data_group.attrs["NX_class"] = "NXdata"
-            dset = data_group.create_dataset(
-                "data",
-                (1, *shape),
-                maxshape=(None, *shape),
-                dtype=dtype,
-                compression=self.params.compression,
+            dset = self._create_data_dataset(
+                1, array.shape, array.dtype, resizable=True
             )
-
-        if len(data) > 1:
-            data = [flumpy.to_numpy(d) for d in data]
-            data = np.stack(data)
-        else:
-            data = flumpy.to_numpy(data[0])
-        dset[-1:] = data.astype(dtype)
-
-        if "bit_depth_readout" not in det:
-            self._create_scalar(det, "bit_depth_readout", "i", dset.dtype.itemsize * 8)
+        dset[-1] = array.astype(dset.dtype, copy=False)
 
     def add_scan_and_gonio(self, scan=None, gonio=None):
         if scan is None or gonio is None:
@@ -813,15 +1015,19 @@ class NXmxWriter:
         else:
             setup_axis("omega", gonio.get_rotation_axis(), main_axis=True)
 
-        assert len(set(scan.get_exposure_times())) == 1
         if self.params.nexus_details.frame_time is None:
-            self._create_scalar(
-                self.handle["entry/instrument/detector"],
-                "frame_time",
-                "f",
-                scan.get_exposure_times()[0],
-            )
-            self.handle["entry/instrument/detector/frame_time"].attrs["units"] = "s"
+            # Some formats record the exposure time only in the first image's
+            # header (dxtbx gives 0 for the rest): use the times that are set, a
+            # scalar when they agree, else one per image.
+            times = list(scan.get_exposure_times())
+            known = {t for t in times if t > 0}
+            det = self.handle["entry/instrument/detector"]
+            if len(known) == 1:
+                self._create_scalar(det, "frame_time", "f", known.pop())
+            elif known:
+                det.create_dataset("frame_time", data=np.array(times, dtype="f4"))
+            if "frame_time" in det:
+                det["frame_time"].attrs["units"] = "s"
 
     def setup_multi_crystal(self, multi_crystal_group_name):
         self.handle["entry/sample"].create_group(multi_crystal_group_name)
@@ -853,6 +1059,15 @@ def run(args: list[str] | None = None):
     params, options = parser.parse_args(args=args, show_diff_phil=True)
 
     experiments = flatten_experiments(params.input.experiments)
+    if not experiments:
+        parser.print_help()
+        raise Sorry("No experiments or images given")
+
+    # dxtbx's logger has a NullHandler: show this module's warnings on the console
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
     try:
         NXmxWriter(params)(experiments)

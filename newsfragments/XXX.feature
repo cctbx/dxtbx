@@ -1,0 +1,1 @@
+`dxtbx.any2nexus`: optional bitshuffle/LZ4 compression (`compression=bslz4`), images read and compressed in parallel (`nproc`), raw integer counts instead of float64 corrected data, and defaults (with warnings) for metadata the images do not carry.
