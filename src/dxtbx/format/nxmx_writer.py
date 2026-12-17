@@ -28,6 +28,7 @@ from serialtbx.detector import basis
 
 from dxtbx import flumpy
 from dxtbx.format.FormatCBFMultiTile import angle_and_axis
+from dxtbx.imageset import ImageSequence
 
 help_message = """
 Create a NeXus file from either an experiment list or a set of image files
@@ -270,8 +271,13 @@ class NXmxWriter:
             self.detector = imageset.get_detector(0)
             self.beams = [imageset.get_beam(i) for i in range(len(imageset))]
 
-            self.scan = imageset.get_scan(0)
-            self.goniometer = imageset.get_goniometer(0)
+            if isinstance(imageset, ImageSequence):
+                # get_scan(0) of a sequence is the scan of its first image only
+                self.scan = imageset.get_scan()
+                self.goniometer = imageset.get_goniometer()
+            else:
+                self.scan = imageset.get_scan(0)
+                self.goniometer = imageset.get_goniometer(0)
         self.construct_entry()
 
     def construct_entry(self):
@@ -685,13 +691,14 @@ class NXmxWriter:
     def add_all_beams(self):
         spectra = []
         for imageset in self.imagesets:
-            spectra.extend(
-                [
-                    imageset.get_spectrum(i)
-                    for i in range(len(imageset))
-                    if imageset.get_spectrum(i)
-                ]
-            )
+            for i in range(len(imageset)):
+                try:
+                    spectrum = imageset.get_spectrum(i)
+                except NotImplementedError:
+                    # Formats without spectra (e.g. FormatMultiImage subclasses)
+                    break
+                if spectrum:
+                    spectra.append(spectrum)
         self.add_beams(self.beams, spectra)
 
     def add_beams(self, beams=None, spectra=None):
