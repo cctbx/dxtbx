@@ -413,7 +413,9 @@ class DetectorFactory:
                 mu = table.mu_at_angstrom(beam.get_wavelength()) / 10.0
                 t0 = panel.get_thickness()
                 panel.set_px_mm_strategy(ParallaxCorrectedPxMmStrategy(mu, t0))
-            else:
+            elif panel.get_px_mm_strategy().name() != "OpticsPxMmStrategy":
+                # Keep an optics model: unlike dx, dy maps, which the imageset
+                # applies again, it is held only by the panel
                 panel.set_px_mm_strategy(SimplePxMmStrategy())
             axes = [panel_params.fast_axis, panel_params.slow_axis, panel_params.origin]
             if axes.count(None) != 3:

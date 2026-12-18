@@ -1,0 +1,1 @@
+Detector panels can carry an ``Optics`` model of electron diffraction lens distortion (``OpticsPxMmStrategy``), which replaces parallax correction, cannot be combined with dx, dy maps, and is not readable by older dxtbx.

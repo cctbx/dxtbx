@@ -460,6 +460,19 @@ namespace dxtbx { namespace boost_python {
   }
 
   /**
+   * Stop if a panel has an optics model: it corrects the positions in place of
+   * dx, dy maps, which would otherwise be ignored without notice
+   */
+  void check_no_optics(const Detector &detector) {
+    for (std::size_t i = 0; i < detector.size(); ++i) {
+      if (detector[i].get_px_mm_strategy()->name() == "OpticsPxMmStrategy") {
+        throw DXTBX_ERROR(
+          "dx, dy maps cannot be applied to a panel with an optics model");
+      }
+    }
+  }
+
+  /**
    * If we have offset arrays set in the imageset then update the pixel to
    * millimeter strategy to use them
    */
@@ -474,6 +487,7 @@ namespace dxtbx { namespace boost_python {
       ImageSet::detector_ptr detector = self.get_detector_for_image(i);
       DXTBX_ASSERT(dx.n_tiles() == detector->size());
       DXTBX_ASSERT(dy.n_tiles() == detector->size());
+      check_no_optics(*detector);
       for (std::size_t i = 0; i < detector->size(); ++i) {
         Panel &panel = detector->operator[](i);
         if (panel.get_px_mm_strategy()->name() == "ParallaxCorrectedPxMmStrategy"
@@ -509,6 +523,7 @@ namespace dxtbx { namespace boost_python {
     }
     DXTBX_ASSERT(dx.n_tiles() == detector->size());
     DXTBX_ASSERT(dy.n_tiles() == detector->size());
+    check_no_optics(*detector);
     for (std::size_t i = 0; i < detector->size(); ++i) {
       Panel &panel = detector->operator[](i);
       if (panel.get_px_mm_strategy()->name() == "ParallaxCorrectedPxMmStrategy"
