@@ -772,6 +772,43 @@ def test_get_raw_data_single_panel(nxdata_example):
         assert raw_data[0].all_eq(i)
 
 
+def test_get_raw_data_int64_vds_over_uint32(tmp_path, mocker):
+    # The layout written at DLS: an int64 virtual dataset in the master file whose
+    # source is an external link, also in the master file, to uint32 data
+    frames = np.array(
+        [[[0, 1, 2**31 - 1], [2**31, 2**32 - 2, 2**32 - 1]]] * 2, dtype=np.uint32
+    )
+    with h5py.File(tmp_path / "data_000001.h5", "w") as f:
+        f.create_dataset("data", data=frames)
+    with h5py.File(tmp_path / "master.h5", "w") as f:
+        detector = f.create_group("/entry/instrument/detector")
+        detector.attrs["NX_class"] = "NXdetector"
+        module = detector.create_group("module")
+        module.attrs["NX_class"] = "NXdetector_module"
+        module.create_dataset("data_origin", data=np.array([0, 0]))
+        module.create_dataset("data_size", data=np.array(frames.shape[1:]))
+        nxdata = f.create_group("/entry/data")
+        nxdata.attrs["NX_class"] = "NXdata"
+        nxdata["data_000001"] = h5py.ExternalLink("data_000001.h5", "/data")
+        layout = h5py.VirtualLayout(frames.shape, dtype=np.int64)
+        layout[:] = h5py.VirtualSource(".", "/entry/data/data_000001", frames.shape)
+        nxdata.create_virtual_dataset("data", layout)
+        nxdata.attrs["signal"] = "data"
+
+    with h5py.File(tmp_path / "master.h5") as f:
+        det = nxmx.NXdetector(f["/entry/instrument/detector"])
+        nxdata = nxmx.NXdata(f["/entry/data"])
+        read_direct = mocker.spy(h5py.Dataset, "read_direct")
+        (raw_data,) = dxtbx.nexus.get_raw_data(nxdata, det, 1, bit_depth=32)
+        # The data were read as uint32 rather than through _dataset_as_flex's
+        # int64 -> int32 conversion, and the result is the same
+        assert read_direct.call_count == 1
+        expected = dxtbx.nexus._dataset_as_flex(f["/entry/data/data"][1], (), 32)
+        assert isinstance(raw_data, flex.int)
+        assert raw_data.all() == expected.all() == (2, 3)
+        assert list(raw_data) == list(expected) == [0, 1, 2**31 - 1, -(2**31), -2, -1]
+
+
 def test_dataset_as_flex_int():
     slices = ()
     with h5py.File(" ", "w", **pytest.h5_in_memory) as f:
