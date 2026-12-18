@@ -12,6 +12,7 @@
 #define DXTBX_MODEL_PIXEL_TO_MILLIMETER_H
 
 #include <scitbx/vec2.h>
+#include <scitbx/array_family/ref.h>
 #include <dxtbx/model/parallax_correction.h>
 #include <dxtbx/model/panel_data.h>
 #include <dxtbx/error.h>
@@ -46,9 +47,34 @@ namespace dxtbx { namespace model {
       return std::numeric_limits<double>::quiet_NaN();
     }
 
-    virtual vec2<double> to_millimeter(const PanelData &panel,
-                                       vec2<double> xy,
-                                       double attenuation_length) const = 0;
+    /**
+     * Convert pixel coordinates to millimeter coordinates, using the given
+     * attenuation length for every point. This is the conversion each
+     * strategy implements. It takes many points so that a caller converting
+     * many points, such as the pixel corners of a shoebox, makes one virtual
+     * call rather than one per point.
+     * @param panel The panel structure
+     * @param xy The (x, y) pixel coordinates
+     * @param attenuation_length The attenuation length (mm)
+     * @param mm The (x, y) millimeter coordinates, the same size as xy. It may
+     *           be the same array as xy.
+     */
+    virtual void to_millimeter(const PanelData &panel,
+                               scitbx::af::const_ref<vec2<double> > xy,
+                               double attenuation_length,
+                               scitbx::af::ref<vec2<double> > mm) const = 0;
+
+    /** The same conversion for a single point */
+    vec2<double> to_millimeter(const PanelData &panel,
+                               vec2<double> xy,
+                               double attenuation_length) const {
+      vec2<double> mm;
+      to_millimeter(panel,
+                    scitbx::af::const_ref<vec2<double> >(&xy, 1),
+                    attenuation_length,
+                    scitbx::af::ref<vec2<double> >(&mm, 1));
+      return mm;
+    }
 
     /**
      * Convert a millimeter coordinate to a pixel coordinate
@@ -80,6 +106,8 @@ namespace dxtbx { namespace model {
    */
   class SimplePxMmStrategy : public PxMmStrategy {
   public:
+    using PxMmStrategy::to_millimeter;
+
     /** Virtual destructor */
     virtual ~SimplePxMmStrategy() {}
 
@@ -99,12 +127,16 @@ namespace dxtbx { namespace model {
       return vec2<double>(xy[0] * pixel_size[0], xy[1] * pixel_size[1]);
     }
 
-    virtual vec2<double> to_millimeter(const PanelData &panel,
-                                       vec2<double> xy,
-                                       double attenuation_length) const {
-      // Ignore attenuation length if not handling explicitly
-      return SimplePxMmStrategy::to_millimeter(panel, xy);
-    };
+    /** The attenuation length is not used */
+    virtual void to_millimeter(const PanelData &panel,
+                               scitbx::af::const_ref<vec2<double> > xy,
+                               double attenuation_length,
+                               scitbx::af::ref<vec2<double> > mm) const {
+      DXTBX_ASSERT(mm.size() == xy.size());
+      for (std::size_t i = 0; i < xy.size(); ++i) {
+        mm[i] = SimplePxMmStrategy::to_millimeter(panel, xy[i]);
+      }
+    }
 
     /**
      * Convert a millimeter coordinate to a pixel coordinate
@@ -128,6 +160,8 @@ namespace dxtbx { namespace model {
    */
   class ParallaxCorrectedPxMmStrategy : public SimplePxMmStrategy {
   public:
+    using SimplePxMmStrategy::to_millimeter;
+
     ParallaxCorrectedPxMmStrategy(double mu, double t0) : mu_(mu), t0_(t0) {
       DXTBX_ASSERT(mu > 0);
       DXTBX_ASSERT(t0 > 0);
@@ -177,16 +211,19 @@ namespace dxtbx { namespace model {
                                      panel.get_origin());
     }
 
-    vec2<double> to_millimeter(const PanelData &panel,
-                               vec2<double> xy,
-                               double attenuation_length) const {
-      return parallax_correction_inv(
-        SimplePxMmStrategy::to_millimeter(panel, xy, attenuation_length),
-        panel.get_fast_axis(),
-        panel.get_slow_axis(),
-        panel.get_origin(),
-        attenuation_length);
+    void to_millimeter(const PanelData &panel,
+                       scitbx::af::const_ref<vec2<double> > xy,
+                       double attenuation_length,
+                       scitbx::af::ref<vec2<double> > mm) const {
+      SimplePxMmStrategy::to_millimeter(panel, xy, attenuation_length, mm);
+      vec3<double> fast = panel.get_fast_axis();
+      vec3<double> slow = panel.get_slow_axis();
+      vec3<double> origin = panel.get_origin();
+      for (std::size_t i = 0; i < mm.size(); ++i) {
+        mm[i] = parallax_correction_inv(mm[i], fast, slow, origin, attenuation_length);
+      }
     }
+
     /**
      * Convert a millimeter coordinate to a pixel coordinate
      * @param panel The panel structure
@@ -234,6 +271,8 @@ namespace dxtbx { namespace model {
    */
   class OffsetPxMmStrategy : public SimplePxMmStrategy {
   public:
+    using SimplePxMmStrategy::to_millimeter;
+
     /*
      * dx, dy here are pixel offsets in fast, slow directions to map
      * ideal readout position to true readout position - these are
@@ -299,10 +338,15 @@ namespace dxtbx { namespace model {
       return mm;
     }
 
-    vec2<double> to_millimeter(const PanelData &panel,
-                               vec2<double> xy,
-                               double attenuation_length) const {
-      return to_millimeter(panel, xy);
+    /** The attenuation length is not used */
+    void to_millimeter(const PanelData &panel,
+                       scitbx::af::const_ref<vec2<double> > xy,
+                       double attenuation_length,
+                       scitbx::af::ref<vec2<double> > mm) const {
+      DXTBX_ASSERT(mm.size() == xy.size());
+      for (std::size_t i = 0; i < xy.size(); ++i) {
+        mm[i] = OffsetPxMmStrategy::to_millimeter(panel, xy[i]);
+      }
     }
 
     /**
@@ -349,6 +393,8 @@ namespace dxtbx { namespace model {
    */
   class OffsetParallaxCorrectedPxMmStrategy : public ParallaxCorrectedPxMmStrategy {
   public:
+    using ParallaxCorrectedPxMmStrategy::to_millimeter;
+
     /*
      * dx, dy here are pixel offsets in fast, slow directions to map
      * ideal readout position to true readout position - these are
@@ -419,11 +465,11 @@ namespace dxtbx { namespace model {
       return mm;
     }
 
-    vec2<double> to_millimeter(const PanelData &panel,
-                               vec2<double> xy,
-                               double attenuation_length) const {
+    void to_millimeter(const PanelData &panel,
+                       scitbx::af::const_ref<vec2<double> > xy,
+                       double attenuation_length,
+                       scitbx::af::ref<vec2<double> > mm) const {
       throw DXTBX_ERROR("to millimeter with attenutation length not yet implemented");
-      return to_millimeter(panel, xy);  // dummy value
     }
 
     /**
