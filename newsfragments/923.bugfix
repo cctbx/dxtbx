@@ -1,0 +1,1 @@
+``Beam.is_similar_to`` no longer compares flux, which does not affect the diffraction geometry. A flux recorded in image headers that changes during a scan no longer splits the sweep on import. The ``flux_tolerance`` argument is removed.

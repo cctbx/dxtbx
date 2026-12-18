@@ -480,7 +480,6 @@ namespace dxtbx { namespace model { namespace boost_python {
             arg("polarization_fraction_tolerance") = 1e-6,
             arg("divergence") = 1e-6,
             arg("sigma_divergence") = 1e-6,
-            arg("flux_tolerance") = 1e-6,
             arg("transmission_tolerance") = 1e-6,
             arg("sample_to_source_distance_tolerance") = 1e-6));
 
