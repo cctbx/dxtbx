@@ -1,0 +1,1 @@
+``FormatNXmxEigerFilewriter``: Reading an image now opens only the data file that holds it, rather than every linked data file. Images can also be read when data files later in the collection are missing, e.g. from an aborted or partially deposited collection.
