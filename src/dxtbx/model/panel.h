@@ -486,7 +486,7 @@ namespace dxtbx { namespace model {
       DXTBX_ASSERT(data.accessor().all_eq(mask.accessor()));
       for (std::size_t i = 0; i < mask.size(); ++i) {
         mask[i] =
-          mask[i] && (trusted_range_[0] <= data[i] && data[i] <= trusted_range_[1]);
+          mask[i] & (trusted_range_[0] <= data[i]) & (data[i] <= trusted_range_[1]);
       }
     }
 
