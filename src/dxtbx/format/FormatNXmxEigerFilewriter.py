@@ -66,6 +66,8 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
             )
         except KeyError:
             self._bit_depth_image = None
+        # number of images in each data_nnnnnn dataset, filled in by get_raw_data
+        self._data_file_sizes = {}
 
     def _get_nxmx(self, fh: h5py.File):
         nxmx_obj = nxmx.NXmx(fh)
@@ -102,7 +104,9 @@ class FormatNXmxEigerFilewriter(FormatNXmx):
         # disk. See also:
         #   https://www.dectris.com/support/downloads/header-docs/nexus/
         bit_depth = self._bit_depth_image or self._bit_depth_readout
-        raw_data = get_raw_data(nxdata, nxdetector, index, bit_depth)
+        raw_data = get_raw_data(
+            nxdata, nxdetector, index, bit_depth, self._data_file_sizes
+        )
 
         if bit_depth:
             # if 32 bit then it is a signed int, I think if 8, 16 then it is
@@ -123,6 +127,7 @@ def get_raw_data(
     nxdetector: nxmx.NXdetector,
     index: int,
     bit_depth: int | None = None,
+    data_file_sizes: dict[str, int] | None = None,
 ) -> tuple[flex.float | flex.double | flex.int, ...]:
     """Return the raw data for an NXdetector.
 
@@ -133,13 +138,26 @@ def get_raw_data(
     Specialized version for files written by the DECTRIS EIGER filewriter, which don't
     write a virtual dataset, and instead we have to manually identify the correct
     data_nnnnnn sub-dataset for a given index.
+
+    data_file_sizes maps data_nnnnnn dataset names to their number of images, for
+    the datasets opened so far. It is filled in as datasets are opened, so passing
+    the same dict to later calls means each call opens only the dataset that holds
+    the requested image. Datasets after that one are never opened, so their data
+    files need not exist.
     """
-    data_subsets = [v for k, v in sorted(nxdata.items()) if DATA_FILE_RE.match(k)]
-    for data in data_subsets:
-        if index < data.shape[0]:
+    if data_file_sizes is None:
+        data_file_sizes = {}
+    for key in sorted(k for k in nxdata if DATA_FILE_RE.match(k)):
+        data = None
+        if key not in data_file_sizes:
+            data = nxdata[key]
+            data_file_sizes[key] = data.shape[0]
+        if index < data_file_sizes[key]:
+            if data is None:
+                data = nxdata[key]
             break
-        index -= data.shape[0]
-    if index >= data.shape[0]:
+        index -= data_file_sizes[key]
+    else:
         raise IndexError(f"Out of range index for raw data {index}")
     all_data = []
     sliced_outer = data[index]
