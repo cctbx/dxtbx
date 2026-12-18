@@ -703,15 +703,21 @@ public:
         const_ref_type r = data.tile(i).data().const_ref();
         scitbx::af::tiny<std::size_t, 2> size = detector[i].get_image_size();
         DXTBX_ASSERT(r.accessor().all_eq(scitbx::af::c_grid<2>(size[1], size[0])));
-        double g = use_gain ? detector[i].get_gain() : 1.0;
         double p = use_pedestal ? detector[i].get_pedestal() : 0.0;
         array_type c(r.accessor(),
                      scitbx::af::init_functor_null<array_type::value_type>());
         const double *rp = r.begin();
         double *cp = c.begin();
         const std::size_t n = r.size();
-        for (std::size_t j = 0; j < n; ++j) {
-          cp[j] = (rp[j] - p) / g;
+        if (use_gain) {
+          double g = detector[i].get_gain();
+          for (std::size_t j = 0; j < n; ++j) {
+            cp[j] = (rp[j] - p) / g;
+          }
+        } else {
+          for (std::size_t j = 0; j < n; ++j) {
+            cp[j] = rp[j] - p;
+          }
         }
         result.push_back(ImageTile<double>(c));
       }
