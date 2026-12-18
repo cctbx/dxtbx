@@ -7,8 +7,6 @@ import time
 from itertools import groupby
 
 import numpy as np
-from scipy.optimize import curve_fit
-from scipy.signal import convolve, savgol_filter
 
 import serialtbx.detector.xtc
 import serialtbx.util
@@ -636,6 +634,8 @@ class FormatXTC(FormatMultiImage, FormatStill, Format):
 
     def check_spectrum(self, spectrum):
         """Verify the spectrum is above a certain threshold"""
+        from scipy.signal import convolve
+
         xvals = spectrum.get_energies_eV()
         yvals = spectrum.get_weights()
         window = self.params.check_spectrum.smooth_window
@@ -651,6 +651,9 @@ class FormatXTC(FormatMultiImage, FormatStill, Format):
 
     def _beam(self, index=None):
         """Returns a simple model for the beam"""
+        from scipy.optimize import curve_fit
+        from scipy.signal import savgol_filter
+
         if index is None:
             index = 0
         if self._beam_index != index:
