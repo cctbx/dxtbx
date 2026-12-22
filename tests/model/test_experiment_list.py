@@ -15,18 +15,22 @@ from cctbx import sgtbx
 from scitbx.array_family import flex
 
 import dxtbx
+import dxtbx.format.Registry
 import dxtbx.model.experiment_list
 from dxtbx.format.Format import Format
+from dxtbx.format.FormatMultiImage import FormatMultiImage
 from dxtbx.imageset import ImageSetFactory
 from dxtbx.model import (
     Beam,
     BeamFactory,
     Crystal,
     Detector,
+    DetectorFactory,
     Experiment,
     ExperimentList,
     ExperimentType,
     Goniometer,
+    GoniometerFactory,
     History,
     Scan,
     ScanFactory,
@@ -1332,3 +1336,129 @@ def test_history(tmp_path):
         -1
     ]
     assert "integrated,scaled" in check
+
+
+class _FormatToyMultiImage(FormatMultiImage):
+    """A 10-image file, never registered: tests patch the registry to find it.
+    Each image is filled with its own index, so a test can tell which was read.
+    """
+
+    n_images = 10
+
+    def __init__(self, image_file, **kwargs):
+        FormatMultiImage.__init__(self, **kwargs)
+        Format.__init__(self, image_file, **kwargs)
+
+    def _goniometer(self):
+        return GoniometerFactory.known_axis((1, 0, 0))
+
+    def _detector(self):
+        return DetectorFactory.simple(
+            "PAD", 100, (5, 5), "+x", "-y", (1, 1), (10, 10), (0, 1000)
+        )
+
+    def _beam(self):
+        return BeamFactory.simple(1.0)
+
+    def _scan(self):
+        return self._scan_for(0, self.n_images, 0.0)
+
+    @staticmethod
+    def _scan_for(start, stop, phi0):
+        """Scan for file images start to stop - 1, numbered from 1 in the file."""
+        return ScanFactory.make_scan(
+            (start + 1, stop),
+            [1.0] * (stop - start),
+            (phi0, 1.0),
+            dict.fromkeys(range(start + 1, stop + 1), 0.0),
+        )
+
+    def get_num_images(self):
+        return self.n_images
+
+    def get_raw_data(self, index=None):
+        return flex.int(flex.grid(10, 10), index)
+
+
+class _FormatToyTwoScans(_FormatToyMultiImage):
+    """The same file read as two scans of 5 images, with different goniometers."""
+
+    @classmethod
+    def get_imagesets(cls, filename, format_kwargs=None):
+        instance = cls.get_instance(filename, **(format_kwargs or {}))
+        imagesets = []
+        for start, stop, axis in ((0, 5, (1, 0, 0)), (5, 10, (0, 1, 0))):
+            imagesets.append(
+                cls.get_imageset(
+                    filename,
+                    beam=instance.get_beam(),
+                    detector=instance.get_detector(),
+                    goniometer=GoniometerFactory.known_axis(axis),
+                    scan=cls._scan_for(start, stop, 10.0 * start),
+                    as_sequence=True,
+                    single_file_indices=list(range(start, stop)),
+                    format_kwargs=format_kwargs,
+                )
+            )
+        return imagesets
+
+
+@pytest.fixture
+def toy_format(monkeypatch, tmp_path):
+    """A file, and a function to make the registry identify it as a given
+    Format class."""
+    path = tmp_path / "toy.img"
+    path.write_bytes(b"toy")
+
+    def use(format_class):
+        def lookup(filename, format_hint=None):
+            return format_class
+
+        monkeypatch.setattr(
+            dxtbx.model.experiment_list, "get_format_class_for_file", lookup
+        )
+        monkeypatch.setattr(dxtbx.format.Registry, "get_format_class_for_file", lookup)
+        format_class._current_instance_ = None
+        format_class._current_filename_ = None
+
+    return path, use
+
+
+def test_from_filenames_one_imageset_per_multi_image_file_by_default(toy_format):
+    path, use = toy_format
+    use(_FormatToyMultiImage)
+    experiments = ExperimentListFactory.from_filenames([str(path)])
+    assert len(experiments) == 1
+    assert len(experiments[0].imageset) == 10
+    assert experiments[0].scan.get_image_range() == (1, 10)
+
+
+def test_from_filenames_several_imagesets_from_one_file(toy_format, tmp_path):
+    path, use = toy_format
+    use(_FormatToyTwoScans)
+    experiments = ExperimentListFactory.from_filenames([str(path)])
+
+    assert len(experiments) == 2
+    assert [e.scan.get_image_range() for e in experiments] == [(1, 5), (6, 10)]
+    assert [list(e.imageset.indices()) for e in experiments] == [
+        [0, 1, 2, 3, 4],
+        [5, 6, 7, 8, 9],
+    ]
+    assert experiments[0].goniometer.get_rotation_axis() == (1, 0, 0)
+    assert experiments[1].goniometer.get_rotation_axis() == (0, 1, 0)
+    assert experiments[1].imageset.get_raw_data(0)[0][0] == 5
+
+    # Saved and loaded again, each sequence still reads its own images.
+    experiments.as_file(tmp_path / "toy.expt")
+    reloaded = ExperimentListFactory.from_json_file(
+        tmp_path / "toy.expt", check_format=True
+    )
+    assert [e.scan.get_image_range() for e in reloaded] == [(1, 5), (6, 10)]
+    assert reloaded[1].goniometer.get_rotation_axis() == (0, 1, 0)
+    assert [reloaded[1].imageset.get_raw_data(i)[0][0] for i in range(5)] == [
+        5,
+        6,
+        7,
+        8,
+        9,
+    ]
