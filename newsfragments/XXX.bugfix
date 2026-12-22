@@ -1,0 +1,1 @@
+Fix byte-offset CBF images being silently decoded wrongly on platforms where `char` is unsigned, such as Linux aarch64.

@@ -116,7 +116,8 @@ unsigned int dxtbx::boost_python::cbf_decompress(const char *packed,
   int *original = values;
   unsigned int j = 0;
   short s;
-  char c;
+  // Deltas are signed, and plain char is unsigned on some platforms
+  signed char c;
   int i;
   bool le = little_endian();
 
