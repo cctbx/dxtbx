@@ -700,10 +700,10 @@ class ExperimentListFactory:
                 if unhandled is not None:
                     unhandled.append(filename)
             elif issubclass(format_class, FormatMultiImage):
-                imageset = format_class.get_imageset(
+                imagesets = format_class.get_imagesets(
                     os.path.abspath(filename), format_kwargs=format_kwargs
                 )
-                format_groups[format_class].append(imageset)
+                format_groups[format_class].extend(imagesets)
                 logger.debug("Loaded file: %s", filename)
             else:
                 format_object = format_class(filename, **format_kwargs)
