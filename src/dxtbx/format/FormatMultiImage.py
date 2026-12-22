@@ -113,6 +113,16 @@ class FormatMultiImage(Format):
         return masker
 
     @classmethod
+    def get_imagesets(cls, filename, format_kwargs=None):
+        """
+        All the imagesets in one file, for importing it. Most files hold one
+        imageset, which is what this default gives. A Format whose files can
+        hold several (for example, several scans in one file) overrides this
+        to return one imageset per scan.
+        """
+        return [cls.get_imageset(filename, format_kwargs=format_kwargs)]
+
+    @classmethod
     def get_imageset(
         cls,
         filenames,
